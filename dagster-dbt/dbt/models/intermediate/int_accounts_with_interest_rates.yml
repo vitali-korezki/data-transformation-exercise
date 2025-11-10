@@ -1,0 +1,77 @@
+unit_tests:
+  # Test to ensure the interest rate is within the valid range
+  - name: test_interest_rate_calculation_low_balance
+    description: "Test that accounts with balance < 10000 get 1% interest rate"
+    model: int_accounts_with_interest_rates
+    given:
+      - input: ref('stg_accounts')
+        rows:
+          - {account_id: A001, customer_id: 101, balance: 5000, account_type: savings}
+      - input: ref('stg_customers')
+        rows:
+          - {customer_id: 101, customer_name: test user, has_loan: false}
+    expect:
+      rows:
+        - {account_id: A001, customer_id: 101, customer_name: test user, balance: 5000, account_type: savings, has_loan: false, interest_rate: 0.010}
+
+  # Test accounts with balance 10000 - 20000 to get 1.5% interest rate
+  - name: test_interest_rate_calculation_medium_balance
+    description: "Test accounts with balance 10000 - 20000 to get 1.5% interest rate"
+    model: int_accounts_with_interest_rates
+    given:
+      - input: ref('stg_accounts')
+        rows:
+          - {account_id: A002, customer_id: 102, balance: 15000, account_type: savings}
+      - input: ref('stg_customers')
+        rows:
+          - {customer_id: 102, customer_name: test user, has_loan: false}
+    expect:
+      rows:
+        - {account_id: A002, customer_id: 102, customer_name: test user, balance: 15000, account_type: savings, has_loan: false, interest_rate: 0.015}
+
+  # Test accounts with balance >= 20000 to get 2% interest rate
+  - name: test_interest_rate_calculation_high_balance
+    description: "Test that accounts with balance >= 20000 get 2% interest rate"
+    model: int_accounts_with_interest_rates
+    given:
+      - input: ref('stg_accounts')
+        rows:
+          - {account_id: A003, customer_id: 103, balance: 25000, account_type: savings}
+      - input: ref('stg_customers')
+        rows:
+          - {customer_id: 103, customer_name: test user, has_loan: false}
+    expect:
+      rows:
+        - {account_id: A003, customer_id: 103, customer_name: test user, balance: 25000, account_type: savings, has_loan: false, interest_rate: 0.020}
+
+  # Test customers with loans to get 0.5% bonus interest
+  - name: test_bonus_interest_for_loan_holders
+    description: "Test that customers with loans get 0.5% bonus interest"
+    model: int_accounts_with_interest_rates
+    given:
+      - input: ref('stg_accounts')
+        rows:
+          - {account_id: A004, customer_id: 104, balance: 15000, account_type: savings}
+      - input: ref('stg_customers')
+        rows:
+          - {customer_id: 104, customer_name: test user, has_loan: true}
+    expect:
+      rows:
+        - {account_id: A004, customer_id: 104, customer_name: test user, balance: 15000, account_type: savings, has_loan: true, interest_rate: 0.020}  # 1.5% + 0.5%
+  
+  # Making sure only savings accounts are included
+  - name: test_only_savings_accounts_included
+    description: "Test that only savings accounts are included"
+    model: int_accounts_with_interest_rates
+    given:
+      - input: ref('stg_accounts')
+        rows:
+          - {account_id: A005, customer_id: 105, balance: 15000, account_type: checking}
+          - {account_id: A006, customer_id: 106, balance: 15000, account_type: savings}
+      - input: ref('stg_customers')
+        rows:
+          - {customer_id: 105, customer_name: test user checking, has_loan: false}
+          - {customer_id: 106, customer_name: test user savings, has_loan: false}
+    expect:
+      rows:
+        - {account_id: A006, customer_id: 106, customer_name: test user savings, balance: 15000, account_type: savings, has_loan: false, interest_rate: 0.015}

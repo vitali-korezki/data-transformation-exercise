@@ -1,0 +1,29 @@
+version: 2
+
+models:
+  - name: account_summary
+    description: "Savings account summary with interest rates applied and interestcalculations"
+    columns:
+      # Customer ID
+      - name: customer_id
+        description: "Unique Customer ID"
+        tests:
+          - not_null
+      # Account ID
+      - name: account_id
+        description: "Unique Account ID"
+        tests:
+          - unique
+          - not_null
+      # Original Balance
+      - name: original_balance
+        description: "Original account balance before interest rate applied"
+      # Interest Rate Applied
+      - name: interest_rate_applied
+        description: "Interest rate applied based on the annual interest rate rules"
+      # Annual Interest Amount
+      - name: annual_interest_amount
+        description: "Interest amount earned after one year"
+      # New Balance
+      - name: new_balance
+        description: "Balance after applying annual interest"

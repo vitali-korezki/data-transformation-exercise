@@ -1,0 +1,11 @@
+dagster
+dagster-webserver
+dagster-docker
+dagster-postgres
+dagster-dbt
+dbt-core
+dbt-postgres
+boto3
+pandas
+psycopg2-binary
+sqlalchemy

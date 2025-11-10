@@ -1,0 +1,47 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: "Cleaned customer data with standardized naming and boolean values"
+    columns:
+      - name: customer_id
+        description: "Unique Customer ID"
+        tests:
+          - unique
+          - not_null
+      - name: customer_name
+        description: "Customer Name in lowercase"
+        tests:
+          - not_null
+      - name: has_loan
+        description: "Boolean flag indicating if customer has an active loan. Default is false."
+        tests:
+          - not_null
+          - accepted_values:
+              values: [true, false]
+
+  - name: stg_accounts
+    description: "Cleaned account data with standardized types and null handling"
+    columns:
+      - name: account_id
+        description: "Unique Account ID"
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: "Reference to Customer ID"
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+      - name: balance
+        description: "Current account balance (nulls converted to 0)"
+        tests:
+          - not_null
+      - name: account_type
+        description: "Type of account (can only be savings or checking)"
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["savings", "checking"]

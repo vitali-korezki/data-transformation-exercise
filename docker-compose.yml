@@ -1,0 +1,229 @@
+# Volumes defintion
+volumes:
+  # Volume for MinIO data
+  minio_data:
+    driver: local
+  # tmp volume for io manager storage
+  io_manager_storage:
+    driver: local
+
+networks:
+  dagster_network:
+    driver: bridge
+    name: dagster_network
+
+services:
+  # MinIO service
+  minio:
+    # MinIO image
+    image: minio/minio
+    container_name: minio
+    environment:
+      - MINIO_ROOT_USER
+      - MINIO_ROOT_PASSWORD
+      - MINIO_DEFAULT_BUCKETS
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - dagster_network
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Container to init S3 bucket to copy the data from the input folder
+  minio-data-loader:
+    build:
+      context: ./data
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      - MINIO_ROOT_USER
+      - MINIO_ROOT_PASSWORD
+      - MINIO_DEFAULT_BUCKETS
+      - MINIO_HOST
+    networks:
+      - dagster_network
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    restart: "no" # Run once and exit
+
+  # Postgres DB used by dagster for run storage, schedule storage, and event log storage
+  postgresql:
+    image: postgres:11
+    container_name: postgresql
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+    networks:
+      - dagster_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+    
+  dbt_unit_tests:
+    build:
+      context: ./dagster-dbt
+    container_name: dbt_unit_tests
+    restart: no # Run once and exit
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_HOST
+      - POSTGRES_PORT
+      - DBT_PROJECT_DIR
+      - MINIO_ROOT_USER
+      - MINIO_ROOT_PASSWORD
+      - MINIO_DEFAULT_BUCKETS
+      - MINIO_HOST
+    networks:
+      - dagster_network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      minio-data-loader:
+          condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/opt/dagster/dbt_project/unit-tests.sh"]
+
+  # gRPC server that loads custom code for the dbt project
+  dagster_dbt:
+    build:
+      context: ./dagster-dbt
+    container_name: dagster_dbt
+    image: dagster_dbt_image
+    restart: always
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_HOST
+      - POSTGRES_PORT
+      - DAGSTER_CURRENT_IMAGE
+      - MINIO_ROOT_USER
+      - MINIO_ROOT_PASSWORD
+      - MINIO_DEFAULT_BUCKETS
+      - MINIO_HOST
+    ports:
+      - "4000:4000"
+    networks:
+      - dagster_network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      dbt_unit_tests:
+        # Wait for the dbt unit tests to complete successfully
+        condition: service_completed_successfully
+
+  # This service runs dagster-webserver, which loads your user code from the user code container.
+  # Since our instance uses the QueuedRunCoordinator, any runs submitted from the webserver will be put on
+  # a queue and later dequeued and launched by dagster-daemon.
+  dagster_webserver:
+    build:
+      context: ./dagster
+    entrypoint:
+      - dagster-webserver
+      - -h
+      - "0.0.0.0"
+      - -p
+      - "3000"
+      - -w
+      - workspace.yaml
+    container_name: dagster_webserver
+    expose:
+      - "3000"
+    ports:
+      - "3000:3000"
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_HOST
+      - POSTGRES_PORT
+    volumes:
+      # Make docker client accessible so we can terminate containers from the webserver
+      - /var/run/docker.sock:/var/run/docker.sock
+      - io_manager_storage:/tmp/io_manager_storage
+    networks:
+      - dagster_network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      dagster_dbt:
+        condition: service_started
+      dbt_unit_tests:
+        condition: service_completed_successfully
+
+  # This service runs the dagster-daemon process, which is responsible for taking runs
+  # off of the queue and launching them, as well as creating runs from schedules or sensors.
+  dagster_daemon:
+    build:
+      context: ./dagster
+    entrypoint:
+      - dagster-daemon
+      - run
+    container_name: dagster_daemon
+    restart: on-failure
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_HOST
+      - POSTGRES_PORT
+      - MINIO_ROOT_USER
+      - MINIO_ROOT_PASSWORD
+      - MINIO_DEFAULT_BUCKETS
+      - MINIO_HOST
+    volumes: # Make docker client accessible so we can launch containers using host docker
+      - /var/run/docker.sock:/var/run/docker.sock
+      - io_manager_storage:/tmp/io_manager_storage
+    networks:
+      - dagster_network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      dagster_dbt:
+        condition: service_started
+      dbt_unit_tests:
+        # Wait for the dbt unit tests to complete successfully
+        condition: service_completed_successfully
+
+  # Auto-run service that executes the pipeline automatically on startup
+  pipeline_runner:
+    build:
+      context: ./dagster
+    container_name: pipeline_runner
+    environment:
+      - JOB_NAME=lendingclub_data_pipeline
+      - DAGSTER_GRPC_HOST=dagster_dbt
+      - DAGSTER_GRPC_PORT=4000
+      - LOCATION_NAME=dagster_dbt
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_HOST
+      - POSTGRES_PORT
+    networks:
+      - dagster_network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      dagster_dbt:
+        condition: service_started
+      dagster_daemon:
+        condition: service_started
+      minio-data-loader:
+        condition: service_completed_successfully
+      dbt_unit_tests:
+        # Wait for the dbt unit tests to complete successfully
+        condition: service_completed_successfully
+    restart: "no" # Run once and exit
+    entrypoint: ["/bin/sh", "/app/run-pipeline.sh"]

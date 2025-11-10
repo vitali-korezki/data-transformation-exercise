@@ -1,0 +1,51 @@
+version: 2
+
+models:
+  - name: int_accounts_with_interest_rates
+    description: "Savings accounts with calculated interest rates based on balance and loan status"
+    tests:
+      # Test to ensure the interest rate is within the valid range
+      - dbt_utils.expression_is_true:
+          expression: "interest_rate <= 0.025"
+          name: interest_rate_within_valid_range
+    columns:
+      # Account ID
+      - name: account_id
+        description: "Unique account identifier"
+        tests:
+          - unique
+          - not_null
+      # Customer ID
+      - name: customer_id
+        description: "Customer ID"
+        tests:
+          - not_null
+      # Balance
+      - name: balance
+        description: "Account balance"
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: ">= 0"
+      # Interest Rate
+      - name: interest_rate
+        description: "Calculated interest rate (1-2% base + 0.5% bonus if has_loan)"
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "<= 0.025"
+              name: interest_rate_within_valid_range
+      # Has Loan
+      - name: has_loan
+        description: "Boolean flag indicating if the customer has a loan"
+        tests:
+          - not_null
+          - accepted_values:
+              values: [true, false]
+      # Account Type
+      - name: account_type
+        description: "Type of account (can only be savings)"
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["savings"]
